@@ -1417,6 +1417,37 @@ function jsonOut(obj) { return ContentService.createTextOutput(JSON.stringify(ob
             }
         });
 
+        function normalizeOrder(o) {
+            let items = o?.items;
+            if (typeof items === 'string') {
+                try { items = JSON.parse(items); } catch (e) { items = []; }
+            }
+            if (!Array.isArray(items)) items = [];
+
+            let fulfillment = o?.fulfillment;
+            if (typeof fulfillment === 'string') {
+                try { fulfillment = JSON.parse(fulfillment); } catch (e) { fulfillment = null; }
+            }
+            if (!fulfillment || typeof fulfillment !== 'object') {
+                fulfillment = { type: 'dine-in', table: 'รับหน้าร้าน' };
+            }
+
+            return {
+                ...o,
+                id: String(o?.id || ''),
+                queue: String(o?.queue || ''),
+                time: String(o?.time || ''),
+                hour: Number(o?.hour) || 9,
+                status: String(o?.status || 'pending'),
+                paymentMethod: String(o?.paymentMethod || 'QR PromptPay'),
+                subtotal: Number(o?.subtotal) || 0,
+                deliveryFee: Number(o?.deliveryFee) || 0,
+                total: Number(o?.total) || 0,
+                fulfillment,
+                items
+            };
+        }
+
         function loadLocalState() {
             try {
                 const raw = localStorage.getItem(STORAGE_KEY_DATA);
@@ -1424,7 +1455,7 @@ function jsonOut(obj) { return ContentService.createTextOutput(JSON.stringify(ob
                 const parsed = JSON.parse(raw);
                 if (Array.isArray(parsed.menus) && parsed.menus.length) appState.menus = parsed.menus;
                 if (Array.isArray(parsed.categories) && parsed.categories.length) appState.categories = parsed.categories;
-                if (Array.isArray(parsed.orders)) appState.orders = parsed.orders;
+                if (Array.isArray(parsed.orders)) appState.orders = parsed.orders.map(normalizeOrder);
                 if (Array.isArray(parsed.inventory)) appState.inventory = parsed.inventory;
                 if (Array.isArray(parsed.toppings)) appState.toppings = parsed.toppings;
                 if (typeof parsed.storeOpen === 'boolean') appState.storeOpen = parsed.storeOpen;
@@ -1538,7 +1569,7 @@ function jsonOut(obj) { return ContentService.createTextOutput(JSON.stringify(ob
                     }));
                 }
 
-                if (Array.isArray(data.orders)) appState.orders = data.orders;
+                if (Array.isArray(data.orders)) appState.orders = data.orders.map(normalizeOrder);
                 if (Array.isArray(data.inventory) && data.inventory.length > 0) appState.inventory = data.inventory;
                 if (Array.isArray(data.toppings) && data.toppings.length > 0) appState.toppings = data.toppings;
 
@@ -2404,7 +2435,7 @@ function jsonOut(obj) { return ContentService.createTextOutput(JSON.stringify(ob
             const lowInv = appState.inventory.filter(i => i.stock <= i.minStock).length;
 
             const counts = {};
-            appState.orders.forEach(o => (o.items || []).forEach(i => { counts[i.name] = (counts[i.name] || 0) + (i.qty || 1); }));
+            appState.orders.forEach(o => (Array.isArray(o.items) ? o.items : []).forEach(i => { counts[i.name] = (counts[i.name] || 0) + (i.qty || 1); }));
             let bestName = '-', bestQty = 0;
             Object.entries(counts).forEach(([k, v]) => { if (v > bestQty) { bestQty = v; bestName = k; } });
 
@@ -2421,7 +2452,7 @@ function jsonOut(obj) { return ContentService.createTextOutput(JSON.stringify(ob
                     <td class="py-3 px-5 font-semibold text-espresso">${o.queue} <span class="text-xs text-espresso-light font-normal">(#${o.id})</span></td>
                     <td class="py-3 px-5 text-espresso-light text-xs">${o.time} น.</td>
                     <td class="py-3 px-5 text-xs">${o.fulfillment?.type === 'delivery' ? `<span class="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-medium">ส้มตำบ้านย่า (${o.fulfillment.table || '-'})</span>` : `<span class="px-2 py-0.5 rounded bg-cream-dark text-espresso">${o.fulfillment?.table || 'ที่ร้าน'}</span>`}</td>
-                    <td class="py-3 px-5 text-xs max-w-xs truncate">${(o.items || []).map(i => `${i.name} x${i.qty}`).join(', ')}</td>
+                    <td class="py-3 px-5 text-xs max-w-xs truncate">${(Array.isArray(o.items) ? o.items : []).map(i => `${i.name} x${i.qty}`).join(', ')}</td>
                     <td class="py-3 px-5 font-bold text-right">฿${Number(o.total).toLocaleString()}</td>
                     <td class="py-3 px-5 text-center">${getStatusBadgeHTML(o.status)}</td>
                 </tr>
@@ -2443,7 +2474,7 @@ function jsonOut(obj) { return ContentService.createTextOutput(JSON.stringify(ob
                 });
 
                 const catMap = {};
-                appState.orders.forEach(o => (o.items || []).forEach(i => { catMap[i.category] = (catMap[i.category] || 0) + (i.unitPrice * i.qty); }));
+                appState.orders.forEach(o => (Array.isArray(o.items) ? o.items : []).forEach(i => { catMap[i.category] = (catMap[i.category] || 0) + (i.unitPrice * i.qty); }));
                 const labels = Object.keys(catMap).length ? Object.keys(catMap) : ['ยังไม่มีข้อมูล'];
                 const vals = Object.values(catMap).length ? Object.values(catMap) : [1];
                 const ctx2 = document.getElementById('categorySalesChart').getContext('2d');
@@ -2487,7 +2518,7 @@ function jsonOut(obj) { return ContentService.createTextOutput(JSON.stringify(ob
                         ${o.fulfillment?.name ? `<div class="text-[11px] opacity-85">ลูกค้า: ${o.fulfillment.name}</div>` : ''}
                     </div>
                     <div class="bg-cream/60 rounded-lg p-2 space-y-1 text-xs">
-                        ${(o.items || []).map(i => `
+                        ${(Array.isArray(o.items) ? o.items : []).map(i => `
                             <div class="border-b border-cream-border/50 last:border-0 pb-1 last:pb-0">
                                 <div class="flex justify-between font-semibold"><span>${i.name}</span><span class="text-caramel-dark">x${i.qty}</span></div>
                                 <div class="text-[11px] text-espresso-light">${i.optionsText || ''}</div>
